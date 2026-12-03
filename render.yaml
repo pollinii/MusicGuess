@@ -1,0 +1,17 @@
+services:
+  - type: worker
+    name: musicguess
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: DB_PATH
+        value: /var/data/musicguess.sqlite3
+    disk:
+      name: musicguess-data
+      mountPath: /var/data
+      sizeGB: 1
