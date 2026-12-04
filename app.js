@@ -1,18 +1,147 @@
-const $ = (id) => document.getElementById(id);
-const audio = $('audio');
-let playerId = localStorage.getItem('mg_player_id');
-if (!playerId) { playerId = (crypto.randomUUID ? crypto.randomUUID() : 'mg-' + Math.random().toString(36).slice(2) + Date.now()); localStorage.setItem('mg_player_id', playerId); }
-$('nickname').value = localStorage.getItem('mg_nickname') || '';
-let roundActive = false, clipTimer = null;
-function playerData(){ const nickname = $('nickname').value.trim() || 'Игрок'; localStorage.setItem('mg_nickname', nickname); return {player_id:playerId,nickname}; }
-async function api(url, body){ const opts = body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {}; const r = await fetch(url,opts); const data = await r.json().catch(()=>({detail:'Ошибка сервера'})); if(!r.ok) throw new Error(data.detail || 'Ошибка запроса'); return data; }
-async function refreshStatus(){try{const s=await api('/api/status');$('catalog-status').textContent=s.tracks?`${s.tracks} песен в каталоге`:'Загружаем каталог песен…';}catch{$('catalog-status').textContent='Музыкальный каталог';}}
-async function loadBoard(){try{const rows=await api('/api/leaderboard');$('leaderboard').innerHTML=rows.length?rows.map((r,i)=>`<div class="leader-row"><span class="rank">${i+1}</span><span>${escapeHtml(r.nickname)}</span><span class="score">${r.points} очков</span></div>`).join(''):'<div class="empty">Пока нет результатов. Стань первым!</div>';}catch{}}
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function stopClip(){clearInterval(clipTimer);audio.pause();$('play').textContent='▶';}
-function startClip(){if(!audio.src)return; if(audio.currentTime>=12 || audio.ended)audio.currentTime=0; audio.play().then(()=>{$('play').textContent='Ⅱ'; clearInterval(clipTimer);clipTimer=setInterval(()=>{const t=Math.min(audio.currentTime,12);$('progress').style.width=(t/12*100)+'%';$('elapsed').textContent='0:'+String(Math.floor(t)).padStart(2,'0');if(t>=12)stopClip();},100);}).catch(()=>{$('feedback').textContent='Не удалось воспроизвести превью. Попробуй ещё раз.';});}
-$('play').addEventListener('click',()=>audio.paused?startClip():stopClip());
-$('start').addEventListener('click',async()=>{const b=$('start');b.disabled=true;b.textContent='Подбираем песню…';try{const d=await api('/api/round',playerData());audio.src=d.preview_url;audio.load();$('game').classList.remove('hidden');$('feedback').textContent='';$('feedback').className='feedback';$('answer').value='';$('tries').textContent='3 попытки';$('next').classList.add('hidden');$('play').disabled=false;$('send').disabled=false;$('progress').style.width='0%';$('elapsed').textContent='0:00';roundActive=true;$('game').scrollIntoView({behavior:'smooth',block:'center'});startClip();}catch(e){alert(e.message);}finally{b.disabled=false;b.innerHTML='Начать игру <span>→</span>';}});
-async function sendGuess(){if(!roundActive)return;const answer=$('answer').value.trim();if(!answer){$('answer').focus();return;}const send=$('send');send.disabled=true;try{const d=await api('/api/guess',{...playerData(),answer});stopClip();$('feedback').textContent=d.message+(d.correct?` +${d.points} очков. Ответ: ${d.title} — ${d.artist}`:d.finished?` ${d.title} — ${d.artist}`:'');$('feedback').className='feedback '+(d.correct?'good':'bad');if(d.correct||d.finished){roundActive=false;$('send').disabled=true;$('play').disabled=true;$('next').classList.remove('hidden');await loadBoard();}else{$('tries').textContent=`Осталось попыток: ${d.tries_left}`;$('answer').select();}}catch(e){$('feedback').textContent=e.message;$('feedback').className='feedback bad';}finally{if(roundActive)send.disabled=false;}}
-$('send').addEventListener('click',sendGuess);$('answer').addEventListener('keydown',e=>{if(e.key==='Enter')sendGuess();});$('next').addEventListener('click',()=>$('start').click());
-refreshStatus();loadBoard();setInterval(refreshStatus,15000);
+const $ = id => document.getElementById(id);
+
+const artists = [
+  "The Weeknd", "Dua Lipa", "Taylor Swift",
+  "Ed Sheeran", "Ariana Grande", "Imagine Dragons",
+  "Billie Eilish", "Bruno Mars", "Coldplay", "Avicii"
+];
+
+let track = null;
+let score = 0;
+let round = 1;
+let used = [];
+
+async function findTrack() {
+  $("status").textContent = "Ищем музыку...";
+  $("message").textContent = "Подожди немного.";
+  $("audio").removeAttribute("src");
+  $("audio").load();
+
+  track = null;
+
+  try {
+    const artist = artists[Math.floor(Math.random() * artists.length)];
+    const url = "https://itunes.apple.com/search?term=" +
+      encodeURIComponent(artist) + "&entity=song&limit=50";
+
+    const response = await fetch(url, { cache: "no-store" });
+
+    if (!response.ok) throw new Error("Ошибка запроса");
+
+    const data = await response.json();
+
+    const songs = (data.results || []).filter(song =>
+      song.previewUrl && song.trackName && song.artistName
+    );
+
+    if (!songs.length) {
+      throw new Error("Нет доступных музыкальных превью");
+    }
+
+    let available = songs.filter(song =>
+      !used.includes(song.trackId)
+    );
+
+    if (!available.length) {
+      used = [];
+      available = songs;
+    }
+
+    track = available[Math.floor(Math.random() * available.length)];
+    used.push(track.trackId);
+
+    $("audio").src = track.previewUrl;
+    $("audio").load();
+
+    $("status").textContent = "Музыка найдена!";
+    $("hint").textContent = "Нажми ▶ и угадай песню.";
+    $("message").textContent = "Фрагмент готов к прослушиванию.";
+    $("answer").value = "";
+
+  } catch (error) {
+    console.error(error);
+    $("status").textContent = "Не удалось загрузить музыку";
+    $("message").textContent = error.message;
+  }
+}
+
+function nextRound() {
+  round++;
+
+  if (round > 10) {
+    $("status").textContent = "Игра окончена!";
+    $("hint").textContent = "Твой результат: " + score + " из 10";
+    $("round").textContent = "ИГРА ЗАВЕРШЕНА";
+    track = null;
+    $("audio").removeAttribute("src");
+    $("audio").load();
+    return;
+  }
+
+  $("round").textContent = "РАУНД " + round + " / 10";
+  findTrack();
+}
+
+$("guess").onclick = () => {
+  if (!track) {
+    $("message").textContent = "Сначала найди фрагмент.";
+    return;
+  }
+
+  const answer = $("answer").value.trim().toLowerCase();
+
+  if (!answer) {
+    $("message").textContent = "Введи название или исполнителя.";
+    return;
+  }
+
+  const title = track.trackName.toLowerCase();
+  const artist = track.artistName.toLowerCase();
+
+  if (
+    title.includes(answer) ||
+    artist.includes(answer) ||
+    answer.includes(title) ||
+    answer.includes(artist)
+  ) {
+    score++;
+    $("score").textContent = score;
+    $("status").textContent = "Правильно! 🎉";
+    $("hint").textContent = track.trackName + " — " + track.artistName;
+    $("message").textContent = "+1 очко";
+
+    setTimeout(nextRound, 1800);
+  } else {
+    $("message").textContent = "Неверно. Попробуй ещё!";
+  }
+};
+
+$("new").onclick = () => {
+  if (round > 10) {
+    round = 1;
+    score = 0;
+    used = [];
+    $("score").textContent = "0";
+    $("round").textContent = "РАУНД 1 / 10";
+  }
+
+  findTrack();
+};
+
+$("skip").onclick = () => {
+  if (!track) return;
+
+  $("hint").textContent =
+    "Это была: " + track.trackName + " — " + track.artistName;
+
+  $("message").textContent = "Раунд пропущен.";
+  setTimeout(nextRound, 1600);
+};
+
+$("answer").addEventListener("keydown", event => {
+  if (event.key === "Enter") {
+    $("guess").click();
+  }
+});
+
+findTrack();
